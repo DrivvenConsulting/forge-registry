@@ -1,22 +1,32 @@
 ---
-description: "AWS Secrets Manager and Parameter Store usage patterns for secure configuration management"
+description: "Where to keep secrets and configuration on AWS: Parameter Store SecureString by default, Secrets Manager only when its features are needed"
 alwaysApply: false
 ---
 
-# AWS Secrets Manager Usage Standards
+# AWS Secrets and Configuration Standards
 
 ## Purpose
-Define HOW to use AWS Secrets Manager and Systems Manager Parameter Store correctly for retrieving secrets and configuration values securely.
+Define WHERE to keep secrets and configuration on AWS, and HOW to read them securely.
+
+## Default: Parameter Store SecureString with our own KMS key
+Secrets (OAuth tokens, API keys, client secrets) go in **Systems Manager Parameter Store as `SecureString` parameters, Standard tier, encrypted with a customer-managed KMS key** (one per account, referenced by alias such as `alias/adlyze-secrets-{env}`). Secrets Manager costs about $0.40 per secret per month; Standard parameters are free, and the one key costs about $1.
+
+- **Never use the default `aws/ssm` key for secrets.** `ReadOnlyAccess` includes `ssm:Get*` and everyone can use the AWS-managed key, so a read-only role could decrypt every secret. With our own key, reading also needs `kms:Decrypt` on it.
+- Pass `KeyId` on **every** `PutParameter`, including overwrites; leaving it out can move the parameter to the default key.
+- `PutParameter` cannot take `Tags` and `Overwrite` together: create with tags, and on `ParameterAlreadyExists` overwrite without them.
+- Grant `ssm:GetParameter` on the parameter path and `kms:Decrypt` on the key by alias (`kms:ResourceAliases` condition), so stacks do not depend on each other's state. A role that only checks existence gets `ssm:GetParameter` and no `kms:Decrypt`, and reads with `WithDecryption=False`.
+- Standard parameters hold 4 KB and allow about 40 reads per second per account: cache for minutes and use adaptive retries.
+- Use Secrets Manager only when you need rotation, cross-account sharing, or values larger than 4 KB.
 
 ## Constraints
-- Use Secrets Manager for sensitive data (passwords, API keys, tokens)
-- Use Parameter Store for non-sensitive configuration values
+- Use Parameter Store `SecureString` (see above) for sensitive data (passwords, API keys, tokens); Secrets Manager only for rotation, cross-account sharing or large values
+- Use Parameter Store `String` for non-sensitive configuration values
 - Never hardcode secrets in code or environment variables
 - Cache secrets appropriately (with TTL) to reduce API calls
 - Handle secret rotation gracefully
 
 ## Secrets Manager
-- Use for storing and retrieving sensitive secrets
+- Use only when rotation, cross-account sharing or values over 4 KB are needed
 - Retrieve secrets by name or ARN
 - Parse JSON secrets appropriately
 - Handle secret rotation events
@@ -35,8 +45,8 @@ Define HOW to use AWS Secrets Manager and Systems Manager Parameter Store correc
 - Log errors without exposing secret values
 
 ## Do
-- Use Secrets Manager for sensitive secrets (passwords, API keys, tokens)
-- Use Parameter Store for non-sensitive configuration
+- Use Parameter Store `SecureString` with the account's customer-managed key for sensitive secrets (passwords, API keys, tokens)
+- Use Parameter Store `String` for non-sensitive configuration
 - Cache secrets with appropriate TTL to reduce API calls
 - Validate secret format after retrieval
 - Handle secret rotation events
@@ -51,6 +61,8 @@ Define HOW to use AWS Secrets Manager and Systems Manager Parameter Store correc
 - Do not expose secrets in error messages
 - Do not retrieve secrets on every request (cache appropriately)
 - Do not store non-sensitive config in Secrets Manager (use Parameter Store)
+- Do not encrypt secrets with the default `aws/ssm` key
+- Do not omit `KeyId` when writing a `SecureString`
 
 ## Examples
 
